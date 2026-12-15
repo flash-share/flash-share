@@ -1,0 +1,61 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": [
+      "ESNext"
+    ],
+    "moduleDetection": "force",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "paths": {
+      "@flash-share/types": [
+        "./packages/types/src/index.ts"
+      ],
+      "@flash-share/utils": [
+        "./packages/utils/src/index.ts"
+      ],
+      "@flash-share/config": [
+        "./packages/config/src/index.ts"
+      ],
+      "@flash-share/config/constants": [
+        "./packages/config/src/constants.ts"
+      ],
+      "@flash-share/server": [
+        "./packages/server/src/index.ts"
+      ],
+      "@flash-share/core": [
+        "./packages/core/src/index.ts"
+      ],
+      "@flash-share/cli": [
+        "./packages/cli/src/index.ts"
+      ],
+      "@flash-share/web": [
+        "./packages/web/src/main.ts"
+      ],
+      "flash-share": [
+        "./packages/flash-share/src/index.ts"
+      ],
+      "@flash-share/utils/node": [
+        "./packages/utils/src/node.ts"
+      ]
+    },
+    "types": [
+      "node"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "packages/**/*.ts",
+    "scripts/**/*.ts"
+  ],
+  "exclude": [
+    "**/dist/**",
+    "**/node_modules/**"
+  ]
+}

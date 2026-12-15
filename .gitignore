@@ -1,0 +1,15 @@
+node_modules
+dist
+.output
+.nitro
+.cache
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+coverage
+.eslintcache
+
+# Local demo data
+.sample-share

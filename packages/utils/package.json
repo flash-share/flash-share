@@ -1,0 +1,42 @@
+{
+  "name": "@flash-share/utils",
+  "type": "module",
+  "version": "0.1.0",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/flash-share-js/flash-share#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flash-share-js/flash-share.git"
+  },
+  "bugs": {
+    "url": "https://github.com/flash-share-js/flash-share/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs",
+      "default": "./dist/index.mjs"
+    },
+    "./node": {
+      "types": "./dist/node.d.mts",
+      "import": "./dist/node.mjs",
+      "default": "./dist/node.mjs"
+    }
+  },
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "build": "unbuild",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}
