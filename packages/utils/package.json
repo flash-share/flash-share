@@ -2,17 +2,21 @@
   "name": "@flash-share/utils",
   "type": "module",
   "version": "0.1.0",
+  "author": {
+    "name": "imba97",
+    "email": "mail@imba97.cn"
+  },
   "license": "MIT",
   "publishConfig": {
     "access": "public"
   },
-  "homepage": "https://github.com/flash-share-js/flash-share#readme",
+  "homepage": "https://github.com/flash-share/flash-share#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/flash-share-js/flash-share.git"
+    "url": "git+https://github.com/flash-share/flash-share.git"
   },
   "bugs": {
-    "url": "https://github.com/flash-share-js/flash-share/issues"
+    "url": "https://github.com/flash-share/flash-share/issues"
   },
   "exports": {
     ".": {

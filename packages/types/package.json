@@ -2,11 +2,22 @@
   "name": "@flash-share/types",
   "type": "module",
   "version": "0.1.0",
+  "author": {
+    "name": "imba97",
+    "email": "mail@imba97.cn"
+  },
   "license": "MIT",
-  "publishConfig": { "access": "public" },
-  "homepage": "https://github.com/flash-share-js/flash-share#readme",
-  "repository": { "type": "git", "url": "git+https://github.com/flash-share-js/flash-share.git" },
-  "bugs": { "url": "https://github.com/flash-share-js/flash-share/issues" },
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/flash-share/flash-share#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flash-share/flash-share.git"
+  },
+  "bugs": {
+    "url": "https://github.com/flash-share/flash-share/issues"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -16,8 +27,12 @@
   },
   "main": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
-  "files": ["dist"],
-  "engines": { "node": ">=22.14.0" },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.14.0"
+  },
   "scripts": {
     "build": "unbuild",
     "typecheck": "tsc --noEmit"

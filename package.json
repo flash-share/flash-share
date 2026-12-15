@@ -4,6 +4,19 @@
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@12.16.1",
+  "author": {
+    "name": "imba97",
+    "email": "mail@imba97.cn"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/flash-share/flash-share#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flash-share/flash-share.git"
+  },
+  "bugs": {
+    "url": "https://github.com/flash-share/flash-share/issues"
+  },
   "engines": {
     "node": ">=22.14.0"
   },
