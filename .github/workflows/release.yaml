@@ -44,6 +44,7 @@ jobs:
         run: pnpm build
 
       - name: Create GitHub release
+        continue-on-error: true
         run: npx changelogithub
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
