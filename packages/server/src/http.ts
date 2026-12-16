@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ShareApiException, toShareApiError } from './errors'
-import { describePath, listDirectory, readTextPreview, resolveShareEntry, scanTotals } from './files'
+import { describePath, listDirectory, readTextPreview, resolveShareEntry, scanTotals, searchShare } from './files'
 import { assertAuthorized, extractToken } from './security'
 import { serveStatic } from './static'
 import { collectArchiveEntries, handleUpload, streamArchive, streamFile } from './transfer'
@@ -84,6 +84,27 @@ export function createShareHandler(context: ShareRequestContext) {
           path: url.searchParams.get('path') ?? '',
         })
         sendJson(response, 200, listing)
+        return
+      }
+
+      case '/api/v1/search': {
+        const controller = new AbortController()
+        const onClose = (): void => controller.abort()
+        response.once('close', onClose)
+        try {
+          const result = await searchShare({
+            root: context.root,
+            showHidden: context.showHidden,
+            query: url.searchParams.get('q') ?? '',
+            signal: controller.signal,
+          })
+          if (!response.destroyed) {
+            sendJson(response, 200, result)
+          }
+        }
+        finally {
+          response.off('close', onClose)
+        }
         return
       }
 
@@ -189,6 +210,9 @@ export function createShareHandler(context: ShareRequestContext) {
       })
     }
     catch (error) {
+      if (response.destroyed) {
+        return
+      }
       const apiError = toShareApiError(error)
       if (response.headersSent) {
         response.destroy()

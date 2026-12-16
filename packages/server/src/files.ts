@@ -3,6 +3,7 @@ import type {
   ShareDirectoryListing,
   ShareEntry,
   ShareFileInfo,
+  ShareSearchResult,
   ShareTotals,
 } from '@flash-share/types'
 import type { Stats } from 'node:fs'
@@ -147,6 +148,7 @@ export function describePath({ entry, stats }: ResolvedEntry): ShareFileInfo {
 export async function* walkShareEntries(
   options: FileSystemOptions & { path?: string, signal?: AbortSignal },
 ): AsyncGenerator<ResolvedEntry> {
+  options.signal?.throwIfAborted()
   const resolvePath = await createRealPathResolver(options.root)
   const start = await resolveEntry(resolvePath, normalizeRelativePath(options.path ?? ''), basename(options.root))
   yield start
@@ -184,6 +186,35 @@ export async function* walkShareEntries(
       }
     }
   }
+}
+
+export async function searchShare(
+  options: FileSystemOptions & { query: string, signal: AbortSignal },
+): Promise<ShareSearchResult> {
+  const needle = options.query.trim().toLowerCase()
+  const entries: ShareEntry[] = []
+  let visited = 0
+  let truncated = false
+  if (!needle) {
+    return { entries, truncated }
+  }
+
+  for await (const { entry, stats } of walkShareEntries(options)) {
+    if (!entry.path && stats.isDirectory()) {
+      continue
+    }
+    visited += 1
+    if (visited > 4_000) {
+      truncated = true
+      break
+    }
+    if (entry.name.toLowerCase().includes(needle)) {
+      entries.push(entry)
+    }
+  }
+
+  entries.sort(compareEntries)
+  return { entries, truncated }
 }
 
 function detectLineEnding(text: string): 'lf' | 'crlf' | 'mixed' | 'none' {

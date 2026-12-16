@@ -1,4 +1,4 @@
-import type { ShareContentPayload, ShareDirectoryListing, ShareFileInfo, ShareSessionInfo } from '@flash-share/types'
+import type { ShareContentPayload, ShareDirectoryListing, ShareFileInfo, ShareSearchResult, ShareSessionInfo } from '@flash-share/types'
 import type { ShareServer } from '../src/index'
 import { Buffer } from 'node:buffer'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
@@ -70,6 +70,15 @@ describe('share server API', () => {
     const payload = await response.json() as { content: string, truncated: boolean }
     expect(payload.content).toContain('# Title')
     expect(payload.truncated).toBe(false)
+  })
+
+  it('searches nested names case insensitively and skips hidden directories', async () => {
+    const notes = await fetch(`${base}/api/v1/search?q=%20NOTES%20`).then(response => response.json()) as ShareSearchResult
+    expect(notes.entries.map(entry => entry.path)).toEqual(['docs/notes.txt'])
+    expect(notes.truncated).toBe(false)
+
+    const hidden = await fetch(`${base}/api/v1/search?q=secret`).then(response => response.json()) as ShareSearchResult
+    expect(hidden.entries).toEqual([])
   })
 
   it('downloads a file with a content disposition', async () => {
@@ -174,6 +183,9 @@ describe('share traversal', () => {
       const preview = await fetch(`${base}/api/v1/content`).then(response => response.json()) as ShareContentPayload
       expect(preview.entry).toEqual(file.entry)
       expect(preview.content).toBe(text)
+
+      const search = await fetch(`${base}/api/v1/search?q=example`).then(response => response.json()) as ShareSearchResult
+      expect(search.entries).toEqual([file.entry])
 
       const download = await fetch(`${base}/api/v1/download`)
       expect(download.headers.get('content-disposition')).toContain('example.md')

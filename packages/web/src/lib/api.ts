@@ -2,6 +2,7 @@ import type {
   ShareContentPayload,
   ShareDirectoryListing,
   ShareFileInfo,
+  ShareSearchResult,
   ShareSessionInfo,
   ShareUploadResult,
 } from '@flash-share/types'
@@ -131,13 +132,17 @@ export function withToken(url: string): string {
 }
 
 export const shareApi = {
-  session: (): Promise<ShareSessionInfo> => request<ShareSessionInfo>('/api/v1/session'),
+  session: (signal?: AbortSignal): Promise<ShareSessionInfo> =>
+    request<ShareSessionInfo>('/api/v1/session', { signal }),
 
-  tree: (path: string): Promise<ShareDirectoryListing> =>
-    request<ShareDirectoryListing>(`/api/v1/tree?path=${encodeURIComponent(path)}`),
+  tree: (path: string, signal?: AbortSignal): Promise<ShareDirectoryListing> =>
+    request<ShareDirectoryListing>(`/api/v1/tree?path=${encodeURIComponent(path)}`, { signal }),
 
-  file: (path: string): Promise<ShareFileInfo> =>
-    request<ShareFileInfo>(`/api/v1/file?path=${encodeURIComponent(path)}`),
+  file: (path: string, signal?: AbortSignal): Promise<ShareFileInfo> =>
+    request<ShareFileInfo>(`/api/v1/file?path=${encodeURIComponent(path)}`, { signal }),
+
+  search: (query: string, signal?: AbortSignal): Promise<ShareSearchResult> =>
+    request<ShareSearchResult>(`/api/v1/search?q=${encodeURIComponent(query)}`, { signal }),
 
   content: (path: string): Promise<ShareContentPayload> =>
     request<ShareContentPayload>(`/api/v1/content?path=${encodeURIComponent(path)}`),

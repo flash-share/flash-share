@@ -57,6 +57,12 @@ export interface ShareDirectoryListing {
   entries: ShareEntry[]
 }
 
+export interface ShareSearchResult {
+  entries: ShareEntry[]
+  /** True when the scan hit its entry budget and the matches are partial. */
+  truncated: boolean
+}
+
 export interface ShareFileInfo {
   entry: ShareEntry
   /** True when the server may serve the raw bytes for this file. */

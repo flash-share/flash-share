@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { ShareDirectoryListing, ShareEntry, ShareSessionInfo } from '@flash-share/types'
+import type { ShareDirectoryListing, ShareEntry, ShareSearchResult, ShareSessionInfo } from '@flash-share/types'
 import { formatBytes } from '@flash-share/utils'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FileCard from './components/FileCard.vue'
 import IconGlyph from './components/IconGlyph.vue'
 import PreviewModal from './components/PreviewModal.vue'
@@ -18,15 +18,17 @@ const error = ref('')
 const unauthorized = ref(false)
 const tokenError = ref('')
 const search = ref('')
-const searchResults = ref<ShareEntry[] | null>(null)
+const searchResults = ref<ShareSearchResult | null>(null)
 const searching = ref(false)
+const searchError = ref('')
 const previewEntry = ref<ShareEntry | null>(null)
 const qrOpen = ref(false)
 const uploadOpen = ref(false)
 const toast = ref('')
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined
-let searchTimer: ReturnType<typeof setTimeout> | undefined
+let pathRequest: AbortController | undefined
+let sessionRequest: AbortController | undefined
 
 const breadcrumbs = computed(() => {
   const crumbs: { name: string, path: string }[] = [
@@ -42,10 +44,7 @@ const breadcrumbs = computed(() => {
 })
 
 const entries = computed(() => {
-  if (searchResults.value) {
-    return searchResults.value
-  }
-  return listing.value?.entries ?? []
+  return searchResults.value?.entries ?? listing.value?.entries ?? []
 })
 
 const isSearching = computed(() => searchResults.value !== null)
@@ -63,58 +62,82 @@ function showToast(message: string): void {
   }, 2400)
 }
 
-function describeError(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause)
+function handleLoadError(cause: unknown, feedback = error): void {
+  if (cause instanceof ShareApiError && cause.isUnauthorized) {
+    unauthorized.value = true
+  }
+  else {
+    feedback.value = cause instanceof Error ? cause.message : String(cause)
+  }
 }
 
 async function loadPath(path: string): Promise<void> {
+  pathRequest?.abort()
+  const controller = new AbortController()
+  pathRequest = controller
   loading.value = true
   error.value = ''
 
   try {
+    let nextListing: ShareDirectoryListing
     if (session.value?.singleFile) {
-      const info = await shareApi.file(path)
-      listing.value = { path: '', parent: null, entries: [info.entry] }
+      const { entry } = await shareApi.file(path, controller.signal)
+      nextListing = { path: '', parent: null, entries: [entry] }
     }
     else {
-      listing.value = await shareApi.tree(path)
+      nextListing = await shareApi.tree(path, controller.signal)
     }
-    currentPath.value = path
+    if (!controller.signal.aborted) {
+      listing.value = nextListing
+      currentPath.value = nextListing.path
+    }
   }
   catch (cause) {
-    if (cause instanceof ShareApiError && cause.isUnauthorized) {
-      unauthorized.value = true
-    }
-    else {
-      error.value = describeError(cause)
+    if (!controller.signal.aborted) {
+      handleLoadError(cause)
     }
   }
   finally {
-    loading.value = false
+    if (pathRequest === controller) {
+      pathRequest = undefined
+      loading.value = false
+    }
   }
 }
 
 async function bootstrap(): Promise<void> {
+  sessionRequest?.abort()
+  pathRequest?.abort()
+  const controller = new AbortController()
+  sessionRequest = controller
   error.value = ''
   try {
-    session.value = await shareApi.session()
-    await loadPath('')
+    const info = await shareApi.session(controller.signal)
+    if (!controller.signal.aborted) {
+      session.value = info
+      await loadPath('')
+    }
   }
   catch (cause) {
-    if (cause instanceof ShareApiError && cause.isUnauthorized) {
-      unauthorized.value = true
+    if (!controller.signal.aborted) {
+      handleLoadError(cause)
     }
-    else {
-      error.value = describeError(cause)
+  }
+  finally {
+    if (sessionRequest === controller) {
+      sessionRequest = undefined
     }
   }
 }
 
+async function navigate(path: string): Promise<void> {
+  search.value = ''
+  await loadPath(path)
+}
+
 async function openEntry(entry: ShareEntry): Promise<void> {
   if (entry.type === 'directory') {
-    searchResults.value = null
-    search.value = ''
-    await loadPath(entry.path)
+    await navigate(entry.path)
     return
   }
   previewEntry.value = entry
@@ -144,52 +167,43 @@ async function submitToken(token: string): Promise<void> {
   }
 }
 
-async function runSearch(term: string): Promise<void> {
-  const needle = term.trim().toLowerCase()
-  if (!needle) {
-    searchResults.value = null
-    searching.value = false
+async function runSearch(term: string, signal: AbortSignal): Promise<void> {
+  try {
+    const results = await shareApi.search(term, signal)
+    if (!signal.aborted) {
+      searchResults.value = results
+    }
+  }
+  catch (cause) {
+    if (!signal.aborted) {
+      handleLoadError(cause, searchError)
+    }
+  }
+  finally {
+    if (!signal.aborted) {
+      searching.value = false
+    }
+  }
+}
+
+watch(search, (term, _previous, onCleanup) => {
+  const query = term.trim()
+  searchResults.value = null
+  searchError.value = ''
+  searching.value = Boolean(query)
+  if (!query) {
     return
   }
 
-  searching.value = true
-  const matches: ShareEntry[] = []
-  const queue: string[] = ['']
-  let visited = 0
-
-  while (queue.length > 0 && visited < 4000) {
-    const path = queue.shift() ?? ''
-    let current: ShareDirectoryListing
-    try {
-      current = await shareApi.tree(path)
-    }
-    catch {
-      continue
-    }
-
-    visited += current.entries.length
-    for (const entry of current.entries) {
-      if (entry.name.toLowerCase().includes(needle)) {
-        matches.push(entry)
-      }
-      if (entry.type === 'directory') {
-        queue.push(entry.path)
-      }
-    }
-  }
-
-  searchResults.value = matches
-  searching.value = false
-}
-
-watch(search, (term) => {
-  if (searchTimer) {
-    clearTimeout(searchTimer)
-  }
-  searchTimer = setTimeout(() => {
-    void runSearch(term)
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    void runSearch(query, controller.signal)
   }, 260)
-})
+  onCleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
+}, { flush: 'sync' })
 
 async function refresh(): Promise<void> {
   await loadPath(currentPath.value)
@@ -201,6 +215,12 @@ onMounted(() => {
     setActiveToken(fromLink)
   }
   void bootstrap()
+})
+
+onBeforeUnmount(() => {
+  sessionRequest?.abort()
+  pathRequest?.abort()
+  clearTimeout(toastTimer)
 })
 </script>
 
@@ -329,7 +349,7 @@ onMounted(() => {
                 class="crumb"
                 :class="{ current: index === breadcrumbs.length - 1 }"
                 type="button"
-                @click="loadPath(crumb.path)"
+                @click="navigate(crumb.path)"
               >
                 <IconGlyph v-if="index === 0" name="home" :size="13" />
                 <span>{{ crumb.name }}</span>
@@ -339,14 +359,16 @@ onMounted(() => {
 
           <div class="content-meta">
             <span v-if="searching">Searching…</span>
-            <span v-else-if="isSearching">{{ entries.length }} matches</span>
+            <span v-else-if="isSearching">
+              {{ entries.length }} matches<template v-if="searchResults?.truncated"> (partial)</template>
+            </span>
             <span v-else>{{ entries.length }} items</span>
           </div>
         </div>
 
-        <p v-if="error" class="error-banner">
+        <p v-if="searchError || error" class="error-banner">
           <IconGlyph name="alert-triangle" :size="15" />
-          {{ error }}
+          {{ searchError || error }}
         </p>
 
         <div v-if="loading" class="file-grid">
