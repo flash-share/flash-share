@@ -145,9 +145,7 @@ export function createShareHandler(context: ShareRequestContext) {
         }
         const results = await handleUpload({
           request,
-          response,
           root: context.root,
-          showHidden: context.showHidden,
           targetPath: url.searchParams.get('path') ?? '',
           maxBytes: context.maxUploadBytes,
         })

@@ -23,6 +23,9 @@ export interface FileSystemOptions {
   showHidden: boolean
 }
 
+export const UPLOAD_STAGING_PREFIX = '.flash-share-upload-'
+export const UPLOAD_STAGING_NAME = /^\.flash-share-upload-[\da-f-]{36}$/i
+
 interface ResolvedEntry {
   absolutePath: string
   entry: ShareEntry
@@ -45,6 +48,9 @@ async function resolveEntry(
   rootName: string,
 ): Promise<ResolvedEntry> {
   const absolutePath = await resolvePath(path)
+  if (absolutePath.split(/[/\\]/).some(segment => UPLOAD_STAGING_NAME.test(segment))) {
+    throw new ShareApiException('not_found', 'The requested path does not exist')
+  }
   const stats = await stat(absolutePath)
   if (!stats.isFile() && !stats.isDirectory()) {
     throw new ShareApiException('unsupported', 'Only regular files and directories can be shared')
@@ -91,7 +97,7 @@ async function* directoryEntries(
   const names = await readdir(directory.absolutePath)
   for (const name of names) {
     signal?.throwIfAborted()
-    if (name.includes('\\') || (!showHidden && isHiddenName(name))) {
+    if (name.includes('\\') || UPLOAD_STAGING_NAME.test(name) || (!showHidden && isHiddenName(name))) {
       continue
     }
     const child = await resolveEntry(resolvePath, joinRelative(directory.entry.path, name), '')

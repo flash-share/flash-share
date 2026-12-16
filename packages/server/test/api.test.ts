@@ -1,7 +1,7 @@
 import type { ShareContentPayload, ShareDirectoryListing, ShareFileInfo, ShareSessionInfo } from '@flash-share/types'
 import type { ShareServer } from '../src/index'
 import { Buffer } from 'node:buffer'
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -268,6 +268,72 @@ describe('share server with a token', () => {
       body: form,
     })
     expect(response.status).toBe(409)
+  })
+
+  it('publishes one of two simultaneous uploads with the same name', async () => {
+    const send = async (content: string) => {
+      const body = new FormData()
+      body.append('files', new Blob([content]), 'same.txt')
+      const response = await fetch(`${base}/api/v1/upload`, {
+        method: 'POST',
+        headers: { 'x-flash-share-token': 'let-me-in' },
+        body,
+      })
+      await response.text()
+      return { status: response.status, content }
+    }
+
+    const outcomes = await Promise.all([
+      send('first'),
+      send('second'),
+    ])
+    expect(outcomes.map(outcome => outcome.status).sort()).toEqual([200, 409])
+    expect(await readFile(join(root, 'same.txt'), 'utf8')).toBe(outcomes.find(outcome => outcome.status === 200)?.content)
+    expect((await readdir(root)).some(name => name.startsWith('.flash-share-upload-'))).toBe(false)
+  })
+
+  it('rolls back files from a batch that encounters a conflict', async () => {
+    const body = new FormData()
+    body.append('files', new Blob(['new content']), 'batch-first.txt')
+    body.append('files', new Blob(['conflicting content']), 'file.txt')
+    const response = await fetch(`${base}/api/v1/upload`, {
+      method: 'POST',
+      headers: { 'x-flash-share-token': 'let-me-in' },
+      body,
+    })
+
+    expect(response.status).toBe(409)
+    expect(await readFile(join(root, 'file.txt'), 'utf8')).toBe('protected')
+    const names = await readdir(root)
+    expect(names).not.toContain('batch-first.txt')
+    expect(names.some(name => name.startsWith('.flash-share-upload-'))).toBe(false)
+  })
+
+  it('cleans up staged parts when a multipart body is incomplete', async () => {
+    const body = [
+      '--incoming',
+      'Content-Disposition: form-data; name="files"; filename="staged.txt"',
+      '',
+      'staged contents',
+      '--incoming',
+      'Content-Disposition: form-data; name="files"; filename="incomplete.txt"',
+      '',
+      'incomplete contents',
+    ].join('\r\n')
+    const response = await fetch(`${base}/api/v1/upload`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'multipart/form-data; boundary=incoming',
+        'x-flash-share-token': 'let-me-in',
+      },
+      body,
+    })
+
+    expect(response.status).toBe(400)
+    const names = await readdir(root)
+    expect(names).not.toContain('staged.txt')
+    expect(names).not.toContain('incomplete.txt')
+    expect(names.some(name => name.startsWith('.flash-share-upload-'))).toBe(false)
   })
 })
 

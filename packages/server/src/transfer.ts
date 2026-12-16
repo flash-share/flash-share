@@ -1,23 +1,22 @@
 import type { ShareUploadResult } from '@flash-share/types'
 import type { ZipEntryInput } from '@flash-share/utils/node'
-import type { Buffer } from 'node:buffer'
 import type { Stats } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { FileSystemOptions } from './files'
 import { randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { copyFile, rename, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { constants, createReadStream, createWriteStream } from 'node:fs'
+import { copyFile, link, lstat, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { finished, pipeline } from 'node:stream/promises'
 import {
   createZipStream,
   joinRelative,
-  resolveRealPathWithinRoot,
+  resolveWithinRoot,
 } from '@flash-share/utils/node'
 import busboy from 'busboy'
 import { ShareApiException, toShareApiError } from './errors'
-import { walkShareEntries } from './files'
+import { resolveShareEntry, UPLOAD_STAGING_NAME, UPLOAD_STAGING_PREFIX, walkShareEntries } from './files'
 
 function encodeFileName(name: string): string {
   const fallback = name.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_')
@@ -208,7 +207,8 @@ function sanitizeFileName(raw: string): string {
     .filter(char => (char.codePointAt(0) ?? 0) >= 32)
     .join('')
     .trim()
-  if (!cleaned || cleaned === '.' || cleaned === '..') {
+  if (!cleaned || cleaned === '.' || cleaned === '..'
+    || UPLOAD_STAGING_NAME.test(cleaned)) {
     throw new ShareApiException('bad_request', 'The upload has an invalid file name')
   }
   return cleaned
@@ -220,48 +220,46 @@ interface PendingUpload {
   size: number
 }
 
-/**
- * Write one uploaded part into a temporary file.
- *
- * The part is staged on disk so the final destination can be validated after
- * the whole multipart body has been parsed.
- */
 async function writeUploadPart(
-  stream: Readable,
+  stream: Readable & { truncated?: boolean },
   filename: string,
-  uploads: PendingUpload[],
-): Promise<void> {
-  const temporaryPath = join(tmpdir(), `flash-share-${randomUUID()}.part`)
-  const target = createWriteStream(temporaryPath)
-  let size = 0
-  let truncated = false
+  temporaryPath: string,
+): Promise<PendingUpload> {
+  const target = createWriteStream(temporaryPath, { flags: 'wx' })
+  await pipeline(stream, target)
 
+  if (stream.truncated) {
+    throw new ShareApiException('too_large', `"${filename}" exceeds the upload size limit`)
+  }
+
+  return {
+    temporaryPath,
+    name: sanitizeFileName(filename),
+    size: target.bytesWritten,
+  }
+}
+
+async function publishUpload(upload: PendingUpload, destination: string): Promise<void> {
   try {
-    await new Promise<void>((resolvePromise, reject) => {
-      stream.on('data', (chunk: Buffer) => {
-        size += chunk.length
-      })
-      stream.on('limit', () => {
-        truncated = true
-      })
-      stream.on('error', reject)
-      target.on('error', reject)
-      target.on('finish', () => resolvePromise())
-      stream.pipe(target)
-    })
-
-    if (truncated) {
-      throw new ShareApiException('too_large', `"${filename}" exceeds the upload size limit`)
-    }
-
-    uploads.push({
-      temporaryPath,
-      name: sanitizeFileName(filename),
-      size,
+    await link(upload.temporaryPath, destination).catch(async (error: NodeJS.ErrnoException) => {
+      // Some filesystems don't support hard links. Keep the no-overwrite guarantee there.
+      const unsupported = [
+        'ENOSYS',
+        'ENOTSUP',
+        'EOPNOTSUPP',
+        'EPERM',
+        'EXDEV',
+      ]
+      if (!error.code || !unsupported.includes(error.code)) {
+        throw error
+      }
+      await copyFile(upload.temporaryPath, destination, constants.COPYFILE_EXCL)
     })
   }
   catch (error) {
-    await rm(temporaryPath, { force: true }).catch(() => {})
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new ShareApiException('conflict', `"${upload.name}" already exists in the share`)
+    }
     throw error
   }
 }
@@ -274,9 +272,7 @@ async function writeUploadPart(
  */
 export async function handleUpload(options: {
   request: IncomingMessage
-  response: ServerResponse
   root: string
-  showHidden: boolean
   targetPath: string
   maxBytes: number
 }): Promise<ShareUploadResult[]> {
@@ -287,90 +283,101 @@ export async function handleUpload(options: {
     throw new ShareApiException('unsupported', 'Uploads must use multipart/form-data')
   }
 
-  const targetDirectory = await resolveRealPathWithinRoot(root, targetPath)
-  const targetStats = await stat(targetDirectory).catch(() => undefined)
-  if (!targetStats) {
-    throw new ShareApiException('not_found', `Not found: ${targetPath}`)
-  }
-  if (!targetStats.isDirectory()) {
+  const { absolutePath: targetDirectory, entry, stats } = await resolveShareEntry(root, targetPath)
+  if (!stats.isDirectory()) {
     throw new ShareApiException('not_a_directory', 'Uploads must target a directory')
   }
 
-  const uploads: PendingUpload[] = []
-  const writes: Promise<void>[] = []
-
-  await new Promise<void>((resolvePromise, reject) => {
-    let settled = false
-    const parser = busboy({
+  let parser: ReturnType<typeof busboy>
+  try {
+    parser = busboy({
       headers: request.headers,
-      limits: { files: 64, fileSize: maxBytes },
+      limits: { files: 64, fileSize: maxBytes + 1 },
     })
-
-    parser.on('file', (_name, stream, info) => {
-      writes.push(writeUploadPart(stream, info.filename ?? '', uploads))
-    })
-
-    parser.on('error', (error) => {
-      if (settled) {
-        return
-      }
-      settled = true
-      reject(toShareApiError(error))
-    })
-    parser.on('close', () => {
-      if (settled) {
-        return
-      }
-      settled = true
-      resolvePromise()
-    })
-    request.on('error', (error) => {
-      if (settled) {
-        return
-      }
-      settled = true
-      reject(toShareApiError(error))
-    })
-
-    request.pipe(parser)
-  })
-
-  // The parser finishes before the file streams are flushed, so every part is
-  // awaited before the uploads are moved into the share.
-  const settledWrites = await Promise.allSettled(writes)
-  const failure = settledWrites.find(result => result.status === 'rejected')
-
-  if (failure) {
-    await Promise.all(uploads.map(upload => rm(upload.temporaryPath, { force: true }).catch(() => {})))
-    throw toShareApiError((failure as PromiseRejectedResult).reason)
+  }
+  catch {
+    throw new ShareApiException('bad_request', 'Invalid multipart upload')
   }
 
-  const results: ShareUploadResult[] = []
-  for (const upload of uploads) {
+  const staging = join(targetDirectory, `${UPLOAD_STAGING_PREFIX}${randomUUID()}`)
+  await mkdir(staging, { mode: 0o700 })
+
+  const writes: Promise<PendingUpload>[] = []
+  const published: { path: string, identity: string }[] = []
+  const onRequestError = (error: Error): void => {
+    parser.destroy(toShareApiError(error))
+  }
+  const onRequestClose = (): void => {
+    if (!request.complete) {
+      parser.destroy(new ShareApiException('bad_request', 'The upload was interrupted'))
+    }
+  }
+
+  parser.on('file', (_name, stream, info) => {
+    const write = writeUploadPart(stream, info.filename ?? '', join(staging, String(writes.length)))
+    writes.push(write)
+    void write.catch(onRequestError)
+  })
+  parser.on('filesLimit', () => {
+    parser.destroy(new ShareApiException('too_large', 'At most 64 files can be uploaded at a time'))
+  })
+  request.on('error', onRequestError)
+  request.on('close', onRequestClose)
+
+  try {
+    const parsed = finished(parser, { cleanup: true })
+    request.pipe(parser)
+    if (request.destroyed) {
+      onRequestClose()
+    }
     try {
-      const destination = join(targetDirectory, upload.name)
-      const existing = await stat(destination).catch(() => undefined)
-      if (existing) {
-        throw new ShareApiException('conflict', `"${upload.name}" already exists in the share`)
+      await parsed
+    }
+    catch (error) {
+      if (error instanceof ShareApiException) {
+        throw error
       }
+      throw new ShareApiException('bad_request', 'Invalid multipart upload')
+    }
 
-      await rename(upload.temporaryPath, destination).catch(async (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EXDEV') {
-          throw error
-        }
-        await copyFile(upload.temporaryPath, destination)
+    const uploads = await Promise.all(writes)
+    const results: ShareUploadResult[] = []
+    for (const upload of uploads) {
+      const destination = resolveWithinRoot(targetDirectory, upload.name)
+      await publishUpload(upload, destination)
+      published.push({
+        path: destination,
+        identity: await publishedIdentity(destination),
       })
-
       results.push({
-        path: joinRelative(targetPath, upload.name),
+        path: joinRelative(entry.path, upload.name),
         name: upload.name,
         size: upload.size,
       })
     }
-    finally {
-      await rm(upload.temporaryPath, { force: true }).catch(() => {})
-    }
+    return results
   }
+  catch (error) {
+    await Promise.allSettled(published.map(async ({ path, identity }) => {
+      if (await publishedIdentity(path) === identity) {
+        await rm(path)
+      }
+    }))
+    throw error
+  }
+  finally {
+    request.off('error', onRequestError)
+    request.off('close', onRequestClose)
+    request.unpipe(parser)
+    if (!request.destroyed) {
+      request.resume()
+    }
+    await Promise.allSettled(writes)
+    await rm(staging, { recursive: true, force: true }).catch(() => {})
+  }
+}
 
-  return results
+async function publishedIdentity(path: string): Promise<string> {
+  const { dev, ino } = await lstat(path, { bigint: true })
+  return `${dev}:${ino}`
 }
