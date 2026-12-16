@@ -80,34 +80,28 @@ a.btn:hover {
 /* ---------- Shell ---------- */
 
 .app-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 14px;
   height: 100%;
   overflow: hidden;
+  padding: 14px;
 }
 
 .topbar {
-  position: fixed;
+  position: relative;
   z-index: 30;
-  top: 14px;
-  right: 14px;
-  left: 14px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
   gap: 16px;
-  height: 68px;
+  min-height: 68px;
   padding: 8px 10px 8px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-float);
   backdrop-filter: blur(20px) saturate(140%);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
 }
 
 .brand-mark {
@@ -118,32 +112,8 @@ a.btn:hover {
   object-fit: contain;
 }
 
-.brand-text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.brand-text strong {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -.02em;
-}
-
-.brand-text span {
-  overflow: hidden;
-  color: var(--faint);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.topbar-center {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+.topbar-brand {
+  display: none;
 }
 
 .topbar-right {
@@ -154,12 +124,17 @@ a.btn:hover {
   min-width: 0;
 }
 
+.topbar-right > .badge,
+.topbar-right > .btn.icon {
+  flex: none;
+}
+
 .search {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: 8px;
   height: 38px;
+  max-width: 620px;
   min-width: 0;
   padding: 0 12px;
   border: 1px solid var(--border);
@@ -319,7 +294,7 @@ a.btn:hover {
   background: rgb(155 140 255 / 20%);
 }
 
-.share-link span {
+.share-link-url {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -338,12 +313,10 @@ a.btn:hover {
 /* ---------- Workspace ---------- */
 
 .workspace {
-  position: fixed;
-  inset: 0;
   display: grid;
   grid-template-columns: 252px minmax(0, 1fr);
   gap: 14px;
-  padding: 96px 14px 14px;
+  min-height: 0;
 }
 
 .sidebar {
@@ -358,6 +331,21 @@ a.btn:hover {
   background: var(--panel);
   box-shadow: var(--shadow-float);
   backdrop-filter: blur(20px) saturate(140%);
+}
+
+.sidebar-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 11px;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+  letter-spacing: -.02em;
+}
+
+.sidebar-brand strong {
+  font-weight: 600;
 }
 
 .side-card {
@@ -1251,17 +1239,20 @@ a.btn:hover {
 
 /* ---------- Responsive ---------- */
 
-@media (max-width: 1000px) {
+@media (max-width: 720px) {
   .topbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto;
-    height: auto;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 10px;
   }
 
-  .topbar-center {
+  .topbar-brand {
+    display: block;
+  }
+
+  .topbar .search {
     grid-column: 1 / -1;
     grid-row: 2;
+    max-width: none;
   }
 
   .topbar-right {
@@ -1269,15 +1260,24 @@ a.btn:hover {
     grid-row: 1;
   }
 
-  .workspace {
-    padding-top: 140px;
+  .share-link-globe,
+  .share-link-url {
+    display: none;
   }
-}
 
-@media (max-width: 720px) {
+  .share-link {
+    justify-content: center;
+    width: 36px;
+    flex: none;
+    padding: 0;
+  }
+
+  .share-link .link-copy {
+    background: transparent;
+  }
+
   .workspace {
     grid-template-columns: minmax(0, 1fr);
-    padding-top: 140px;
   }
 
   .sidebar {
@@ -1298,6 +1298,23 @@ a.btn:hover {
     height: 100%;
     border: 0;
     border-radius: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .topbar-right .badge {
+    justify-content: center;
+    width: 24px;
+    padding: 0;
+  }
+
+  .badge-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 

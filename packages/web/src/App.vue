@@ -228,42 +228,35 @@ onBeforeUnmount(() => {
 <template>
   <div class="app-shell">
     <header class="topbar">
-      <div class="brand">
-        <img class="brand-mark" src="/icons/share/icon-128.png" alt="" aria-hidden="true" />
-        <span class="brand-text">
-          <strong>Flash Share</strong>
-          <span :title="session?.rootName">{{ session?.rootName ?? 'Loading…' }}</span>
-        </span>
-      </div>
+      <img class="brand-mark topbar-brand" src="/icons/share/icon-128.png" alt="Flash Share" />
 
-      <div class="topbar-center">
-        <label class="search">
-          <IconGlyph name="search" :size="15" />
-          <input v-model="search" type="search" placeholder="Search all files in this share…" spellcheck="false">
-          <button v-if="search" class="search-clear" type="button" aria-label="Clear search" @click="search = ''">
-            <IconGlyph name="close" :size="13" />
-          </button>
-        </label>
-      </div>
+      <label class="search">
+        <IconGlyph name="search" :size="15" />
+        <input v-model="search" type="search" aria-label="Search shared files" placeholder="Search all files in this share…" spellcheck="false">
+        <button v-if="search" class="search-clear" type="button" aria-label="Clear search" @click="search = ''">
+          <IconGlyph name="close" :size="13" />
+        </button>
+      </label>
 
       <div class="topbar-right">
         <span v-if="canUpload" class="badge write">
           <IconGlyph name="upload" :size="12" />
-          Upload on
+          <span class="badge-label">Upload on</span>
         </span>
         <span v-if="session?.authRequired" class="badge lock">
           <IconGlyph name="lock" :size="12" />
-          Protected
+          <span class="badge-label">Protected</span>
         </span>
         <button
           v-if="shareUrl"
           class="share-link"
           type="button"
+          aria-label="Copy the public link"
           title="Copy the public link"
           @click="copyShareLink"
         >
-          <IconGlyph name="globe" :size="14" />
-          <span>{{ shareUrl }}</span>
+          <IconGlyph class="share-link-globe" name="globe" :size="14" />
+          <span class="share-link-url">{{ shareUrl }}</span>
           <span class="link-copy">
             <IconGlyph name="copy" :size="13" />
           </span>
@@ -282,6 +275,11 @@ onBeforeUnmount(() => {
 
     <div class="workspace">
       <aside class="sidebar">
+        <div class="sidebar-brand">
+          <img class="brand-mark" src="/icons/share/icon-128.png" alt="" />
+          <strong>Flash Share</strong>
+        </div>
+
         <section class="side-card">
           <div class="share-hero">
             <span class="share-hero-icon">
