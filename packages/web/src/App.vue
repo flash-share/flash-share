@@ -2,14 +2,17 @@
 import type { ShareDirectoryListing, ShareEntry, ShareSearchResult, ShareSessionInfo } from '@flash-share/types'
 import { formatBytes } from '@flash-share/utils'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AppToast from './components/AppToast.vue'
 import FileCard from './components/FileCard.vue'
 import IconGlyph from './components/IconGlyph.vue'
 import TokenGate from './components/TokenGate.vue'
 import UploadPanel from './components/UploadPanel.vue'
 import { shareApi, setActiveToken, ShareApiError, tokenFromLocation, withToken } from './lib/api'
+import { copyLink } from './lib/clipboard'
 
 const PreviewModal = defineAsyncComponent(() => import('./components/PreviewModal.vue'))
 const QrDialog = defineAsyncComponent(() => import('./components/QrDialog.vue'))
+const HelpDialog = defineAsyncComponent(() => import('./components/HelpDialog.vue'))
 
 const session = ref<ShareSessionInfo | null>(null)
 const listing = ref<ShareDirectoryListing | null>(null)
@@ -18,16 +21,16 @@ const loading = ref(false)
 const error = ref('')
 const unauthorized = ref(false)
 const tokenError = ref('')
+const searchInput = ref<HTMLInputElement>()
 const search = ref('')
 const searchResults = ref<ShareSearchResult | null>(null)
 const searching = ref(false)
 const searchError = ref('')
 const previewEntry = ref<ShareEntry | null>(null)
 const qrOpen = ref(false)
+const helpOpen = ref(false)
 const uploadOpen = ref(false)
-const toast = ref('')
 
-let toastTimer: ReturnType<typeof setTimeout> | undefined
 let pathRequest: AbortController | undefined
 let sessionRequest: AbortController | undefined
 
@@ -50,18 +53,9 @@ const entries = computed(() => {
 
 const isSearching = computed(() => searchResults.value !== null)
 const shareUrl = computed(() => session.value?.publicUrl ?? '')
+const qrUrl = computed(() => shareUrl.value || window.location.origin)
 const archiveHref = computed(() => withToken(shareApi.archiveUrl(currentPath.value)))
 const canUpload = computed(() => session.value?.writeEnabled === true)
-
-function showToast(message: string): void {
-  toast.value = message
-  if (toastTimer) {
-    clearTimeout(toastTimer)
-  }
-  toastTimer = setTimeout(() => {
-    toast.value = ''
-  }, 2400)
-}
 
 function handleLoadError(cause: unknown, feedback = error): void {
   if (cause instanceof ShareApiError && cause.isUnauthorized) {
@@ -144,20 +138,6 @@ async function openEntry(entry: ShareEntry): Promise<void> {
   previewEntry.value = entry
 }
 
-async function copyShareLink(): Promise<void> {
-  if (!shareUrl.value) {
-    showToast('No public link is available yet')
-    return
-  }
-  try {
-    await navigator.clipboard.writeText(shareUrl.value)
-    showToast('Link copied to clipboard')
-  }
-  catch {
-    showToast('Could not access the clipboard')
-  }
-}
-
 async function submitToken(token: string): Promise<void> {
   setActiveToken(token)
   tokenError.value = ''
@@ -210,7 +190,44 @@ async function refresh(): Promise<void> {
   await loadPath(currentPath.value)
 }
 
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing || unauthorized.value || qrOpen.value || helpOpen.value) {
+    return
+  }
+
+  if (previewEntry.value || uploadOpen.value) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      previewEntry.value = null
+      uploadOpen.value = false
+    }
+    return
+  }
+
+  const target = event.target
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat
+    || (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))) {
+    return
+  }
+
+  switch (event.key.toLowerCase()) {
+    case '/':
+      event.preventDefault()
+      searchInput.value?.focus()
+      break
+    case 'q':
+      event.preventDefault()
+      qrOpen.value = true
+      break
+    case '?':
+      event.preventDefault()
+      helpOpen.value = true
+      break
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
   const fromLink = tokenFromLocation()
   if (fromLink) {
     setActiveToken(fromLink)
@@ -219,20 +236,43 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
   sessionRequest?.abort()
   pathRequest?.abort()
-  clearTimeout(toastTimer)
 })
 </script>
 
 <template>
   <div class="app-shell">
     <header class="topbar">
-      <img class="brand-mark topbar-brand" src="/icons/share/icon-128.png" alt="Flash Share" />
+      <div class="topbar-tools" role="group" aria-label="Share tools">
+        <img class="brand-mark topbar-brand" src="/icons/share/icon-128.png" alt="Flash Share" />
+        <button
+          class="btn icon"
+          type="button"
+          aria-label="Show QR code"
+          aria-haspopup="dialog"
+          title="Show QR code (Q)"
+          @click="qrOpen = true"
+        >
+          <IconGlyph name="qr" :size="16" />
+        </button>
+        <button
+          class="btn icon"
+          type="button"
+          aria-label="Help"
+          aria-haspopup="dialog"
+          title="Help and shortcuts (?)"
+          @click="helpOpen = true"
+        >
+          <IconGlyph name="help" :size="16" />
+        </button>
+      </div>
 
       <label class="search">
         <IconGlyph name="search" :size="15" />
-        <input v-model="search" type="search" aria-label="Search shared files" placeholder="Search all files in this share…" spellcheck="false">
+        <input ref="searchInput" v-model="search" type="search" aria-label="Search shared files" placeholder="Search all files in this share…" spellcheck="false">
+        <kbd class="search-shortcut" aria-hidden="true">/</kbd>
         <button v-if="search" class="search-clear" type="button" aria-label="Clear search" @click="search = ''">
           <IconGlyph name="close" :size="13" />
         </button>
@@ -253,22 +293,13 @@ onBeforeUnmount(() => {
           type="button"
           aria-label="Copy the public link"
           title="Copy the public link"
-          @click="copyShareLink"
+          @click="copyLink(shareUrl)"
         >
           <IconGlyph class="share-link-globe" name="globe" :size="14" />
           <span class="share-link-url">{{ shareUrl }}</span>
           <span class="link-copy">
             <IconGlyph name="copy" :size="13" />
           </span>
-        </button>
-        <button
-          class="btn icon"
-          type="button"
-          :disabled="!shareUrl"
-          aria-label="Show QR code"
-          @click="qrOpen = true"
-        >
-          <IconGlyph name="qr" :size="16" />
         </button>
       </div>
     </header>
@@ -393,7 +424,8 @@ onBeforeUnmount(() => {
     </div>
 
     <PreviewModal v-if="previewEntry" :entry="previewEntry" @close="previewEntry = null" />
-    <QrDialog v-if="qrOpen" :open="qrOpen" :value="shareUrl" @close="qrOpen = false" />
+    <QrDialog v-if="qrOpen" :value="qrUrl" @close="qrOpen = false" />
+    <HelpDialog v-if="helpOpen" @close="helpOpen = false" />
     <UploadPanel
       v-if="uploadOpen"
       :open="uploadOpen"
@@ -403,11 +435,6 @@ onBeforeUnmount(() => {
     />
     <TokenGate v-if="unauthorized" :error="tokenError" @submit="submitToken" />
 
-    <Transition name="toast">
-      <div v-if="toast" class="toast">
-        <IconGlyph name="check" :size="14" />
-        {{ toast }}
-      </div>
-    </Transition>
+    <AppToast />
   </div>
 </template>

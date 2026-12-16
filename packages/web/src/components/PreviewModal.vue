@@ -89,16 +89,10 @@ watch(
   },
   { immediate: true },
 )
-
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    emit('close')
-  }
-}
 </script>
 
 <template>
-  <div class="modal-backdrop" role="dialog" aria-modal="true" @click.self="emit('close')" @keydown="onKeydown">
+  <div class="modal-backdrop" role="dialog" aria-modal="true" @click.self="emit('close')">
     <div class="modal-panel">
       <header class="modal-header">
         <div class="modal-title">
