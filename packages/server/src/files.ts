@@ -2,24 +2,31 @@ import type {
   ShareContentPayload,
   ShareDirectoryListing,
   ShareEntry,
-  ShareEntryType,
   ShareFileInfo,
   ShareTotals,
 } from '@flash-share/types'
+import type { Stats } from 'node:fs'
 import { Buffer } from 'node:buffer'
 import { open, readdir, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename } from 'node:path'
 import { extensionOf, mimeTypeFor, previewKindFor } from '@flash-share/utils'
 import {
+  createRealPathResolver,
   isHiddenName,
   joinRelative,
-  resolveRealPathWithinRoot,
+  normalizeRelativePath,
 } from '@flash-share/utils/node'
 import { ShareApiException } from './errors'
 
 export interface FileSystemOptions {
   root: string
   showHidden: boolean
+}
+
+interface ResolvedEntry {
+  absolutePath: string
+  entry: ShareEntry
+  stats: Stats
 }
 
 function compareEntries(left: ShareEntry, right: ShareEntry): number {
@@ -32,47 +39,66 @@ function compareEntries(left: ShareEntry, right: ShareEntry): number {
   return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' })
 }
 
-/** Describe one file or directory as it is rendered in the browser. */
-export async function describeEntry(
-  absolutePath: string,
-  relativePath: string,
-  type: ShareEntryType,
-): Promise<ShareEntry> {
-  let size = 0
-  let modifiedAt = new Date(0)
-  let resolvedType = type
-
-  try {
-    const stats = await stat(absolutePath)
-    size = stats.isDirectory()
-      ? 0
-      : stats.size
-    modifiedAt = stats.mtime
-    if (type === 'symlink') {
-      resolvedType = stats.isDirectory()
-        ? 'directory'
-        : 'file'
-    }
-  }
-  catch {
-    // Broken links keep their mtime at the epoch and stay marked as symlinks.
+async function resolveEntry(
+  resolvePath: (path: string) => Promise<string>,
+  path: string,
+  rootName: string,
+): Promise<ResolvedEntry> {
+  const absolutePath = await resolvePath(path)
+  const stats = await stat(absolutePath)
+  if (!stats.isFile() && !stats.isDirectory()) {
+    throw new ShareApiException('unsupported', 'Only regular files and directories can be shared')
   }
 
-  const name = basename(relativePath)
-  const extension = extensionOf(name)
+  const name = path
+    ? basename(path)
+    : rootName
   const mimeType = mimeTypeFor(name)
 
   return {
-    name,
-    path: relativePath,
-    type: resolvedType,
-    size,
-    modifiedAt: modifiedAt.toISOString(),
-    mimeType,
-    extension,
-    previewKind: resolvedType === 'directory'
-      ? 'none'
-      : previewKindFor(name, mimeType),
+    absolutePath,
+    stats,
+    entry: {
+      name,
+      path,
+      type: stats.isDirectory()
+        ? 'directory'
+        : 'file',
+      size: stats.isDirectory()
+        ? 0
+        : stats.size,
+      modifiedAt: stats.mtime.toISOString(),
+      mimeType,
+      extension: extensionOf(name),
+      previewKind: stats.isDirectory()
+        ? 'none'
+        : previewKindFor(name, mimeType),
+    },
+  }
+}
+
+export async function resolveShareEntry(root: string, path: string): Promise<ResolvedEntry> {
+  const resolvePath = await createRealPathResolver(root)
+  return resolveEntry(resolvePath, normalizeRelativePath(path), basename(root))
+}
+
+async function* directoryEntries(
+  resolvePath: (path: string) => Promise<string>,
+  directory: ResolvedEntry,
+  showHidden: boolean,
+  signal?: AbortSignal,
+): AsyncGenerator<ResolvedEntry> {
+  const names = await readdir(directory.absolutePath)
+  for (const name of names) {
+    signal?.throwIfAborted()
+    if (name.includes('\\') || (!showHidden && isHiddenName(name))) {
+      continue
+    }
+    const child = await resolveEntry(resolvePath, joinRelative(directory.entry.path, name), '')
+      .catch(() => undefined)
+    if (child) {
+      yield child
+    }
   }
 }
 
@@ -80,61 +106,77 @@ export async function describeEntry(
 export async function listDirectory(
   options: FileSystemOptions & { path: string },
 ): Promise<ShareDirectoryListing> {
-  const absolute = await resolveRealPathWithinRoot(options.root, options.path)
-  const stats = await stat(absolute).catch(() => undefined)
-  if (!stats) {
-    throw new ShareApiException('not_found', `Not found: ${options.path}`)
-  }
-  if (!stats.isDirectory()) {
+  const resolvePath = await createRealPathResolver(options.root)
+  const path = normalizeRelativePath(options.path)
+  const directory = await resolveEntry(resolvePath, path, basename(options.root))
+  if (!directory.stats.isDirectory()) {
     throw new ShareApiException('not_a_directory', `Not a directory: ${options.path}`)
   }
 
-  const dirents = await readdir(absolute, { withFileTypes: true })
   const entries: ShareEntry[] = []
-  for (const dirent of dirents) {
-    if (!options.showHidden && isHiddenName(dirent.name)) {
-      continue
-    }
-    const relativePath = joinRelative(options.path, dirent.name)
-    const absolutePath = join(absolute, dirent.name)
-    const type: ShareEntryType = dirent.isDirectory()
-      ? 'directory'
-      : dirent.isSymbolicLink()
-        ? 'symlink'
-        : 'file'
-    entries.push(await describeEntry(absolutePath, relativePath, type))
+  for await (const { entry } of directoryEntries(resolvePath, directory, options.showHidden)) {
+    entries.push(entry)
   }
 
   entries.sort(compareEntries)
 
   return {
-    path: options.path,
-    parent: options.path
-      ? options.path.split('/').slice(0, -1).join('/')
+    path,
+    parent: path
+      ? path.split('/').slice(0, -1).join('/')
       : null,
     entries,
   }
 }
 
-/** Describe a single file or directory. */
-export async function describePath(
-  options: FileSystemOptions & { path: string },
-): Promise<ShareFileInfo> {
-  const absolute = await resolveRealPathWithinRoot(options.root, options.path)
-  const stats = await stat(absolute).catch(() => undefined)
-  if (!stats) {
-    throw new ShareApiException('not_found', `Not found: ${options.path}`)
-  }
-
-  const type: ShareEntryType = stats.isDirectory()
-    ? 'directory'
-    : 'file'
-  const entry = await describeEntry(absolute, options.path, type)
-
+export function describePath({ entry, stats }: ResolvedEntry): ShareFileInfo {
   return {
     entry,
-    downloadable: type === 'file',
-    previewable: type === 'file' && entry.previewKind !== 'none',
+    downloadable: stats.isFile(),
+    previewable: stats.isFile() && entry.previewKind !== 'none',
+  }
+}
+
+/** Walk a share without descending into a directory already on the current path. */
+export async function* walkShareEntries(
+  options: FileSystemOptions & { path?: string, signal?: AbortSignal },
+): AsyncGenerator<ResolvedEntry> {
+  const resolvePath = await createRealPathResolver(options.root)
+  const start = await resolveEntry(resolvePath, normalizeRelativePath(options.path ?? ''), basename(options.root))
+  yield start
+  if (!start.stats.isDirectory()) {
+    return
+  }
+
+  const queue = [
+    {
+      directory: start,
+      ancestors: new Set([start.absolutePath]),
+    },
+  ]
+  for (const { directory, ancestors } of queue) {
+    options.signal?.throwIfAborted()
+    try {
+      for await (const child of directoryEntries(resolvePath, directory, options.showHidden, options.signal)) {
+        if (ancestors.has(child.absolutePath)) {
+          continue
+        }
+        if (child.stats.isDirectory()) {
+          queue.push({
+            directory: child,
+            ancestors: new Set([...ancestors, child.absolutePath]),
+          })
+        }
+        yield child
+      }
+    }
+    catch (error) {
+      // Descendants may disappear or become unreadable as a share is used.
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
+        throw error
+      }
+    }
   }
 }
 
@@ -175,7 +217,7 @@ function detectLineEnding(text: string): 'lf' | 'crlf' | 'mixed' | 'none' {
  * Binary content is rejected instead of being returned as broken text.
  */
 export async function readTextPreview(
-  absolutePath: string,
+  { absolutePath, entry }: ResolvedEntry,
   maxBytes: number,
 ): Promise<ShareContentPayload> {
   const handle = await open(absolutePath, 'r')
@@ -197,8 +239,6 @@ export async function readTextPreview(
     throw new ShareApiException('unsupported', 'Binary files cannot be previewed as text')
   }
 
-  const entry = await describeEntry(absolutePath, basename(absolutePath), 'file')
-
   return {
     entry,
     content,
@@ -216,53 +256,27 @@ export async function scanTotals(
   options: FileSystemOptions & { maxEntries?: number },
 ): Promise<ShareTotals> {
   const maxEntries = options.maxEntries ?? 20_000
-  const queue: string[] = ['']
   let files = 0
   let directories = 0
   let size = 0
   let visited = 0
   let truncated = false
 
-  while (queue.length > 0 && !truncated) {
-    const current = queue.shift() ?? ''
-    const absolute = await resolveRealPathWithinRoot(options.root, current).catch(() => undefined)
-    if (!absolute) {
+  for await (const { entry, stats } of walkShareEntries(options)) {
+    if (!entry.path && stats.isDirectory()) {
       continue
     }
-
-    const dirents = await readdir(absolute, { withFileTypes: true }).catch(() => [])
-    for (const dirent of dirents) {
-      if (!options.showHidden && isHiddenName(dirent.name)) {
-        continue
-      }
-
-      visited += 1
-      if (visited > maxEntries) {
-        truncated = true
-        break
-      }
-
-      const relativePath = joinRelative(current, dirent.name)
-      const absolutePath = join(absolute, dirent.name)
-
-      if (dirent.isDirectory()) {
-        directories += 1
-        queue.push(relativePath)
-        continue
-      }
-
-      const stats = await stat(absolutePath).catch(() => undefined)
-      if (!stats) {
-        continue
-      }
-      if (stats.isDirectory()) {
-        directories += 1
-        queue.push(relativePath)
-      }
-      else {
-        files += 1
-        size += stats.size
-      }
+    visited += 1
+    if (visited > maxEntries) {
+      truncated = true
+      break
+    }
+    if (stats.isDirectory()) {
+      directories += 1
+    }
+    else {
+      files += 1
+      size += stats.size
     }
   }
 

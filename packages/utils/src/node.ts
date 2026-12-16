@@ -3,6 +3,7 @@ export {
   type ZipEntryInput,
 } from './archive'
 export {
+  createRealPathResolver,
   isHiddenName,
   joinRelative,
   normalizeRelativePath,

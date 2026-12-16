@@ -3,9 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { resolveRealPathWithinRoot } from '@flash-share/utils/node'
 import { ShareApiException, toShareApiError } from './errors'
-import { describePath, listDirectory, readTextPreview, scanTotals } from './files'
+import { describePath, listDirectory, readTextPreview, resolveShareEntry, scanTotals } from './files'
 import { assertAuthorized, extractToken } from './security'
 import { serveStatic } from './static'
 import { collectArchiveEntries, handleUpload, streamArchive, streamFile } from './transfer'
@@ -89,48 +88,34 @@ export function createShareHandler(context: ShareRequestContext) {
       }
 
       case '/api/v1/file': {
-        const info = await describePath({
-          root: context.root,
-          showHidden: context.showHidden,
-          path: url.searchParams.get('path') ?? '',
-        })
-        sendJson(response, 200, info)
+        const file = await resolveShareEntry(context.root, url.searchParams.get('path') ?? '')
+        sendJson(response, 200, describePath(file))
         return
       }
 
       case '/api/v1/content': {
-        const target = url.searchParams.get('path') ?? ''
-        const absolute = await resolveRealPathWithinRoot(context.root, target)
-        const stats = await stat(absolute).catch(() => undefined)
-        if (!stats) {
-          throw new ShareApiException('not_found', `Not found: ${target}`)
-        }
-        if (!stats.isFile()) {
+        const file = await resolveShareEntry(context.root, url.searchParams.get('path') ?? '')
+        if (!file.stats.isFile()) {
           throw new ShareApiException('not_a_file', 'Only files can be previewed')
         }
-        const payload = await readTextPreview(absolute, context.maxPreviewBytes)
+        const payload = await readTextPreview(file, context.maxPreviewBytes)
         sendJson(response, 200, payload)
         return
       }
 
       case '/api/v1/download':
       case '/api/v1/raw': {
-        const target = url.searchParams.get('path') ?? ''
-        const absolute = await resolveRealPathWithinRoot(context.root, target)
-        const stats = await stat(absolute).catch(() => undefined)
-        if (!stats) {
-          throw new ShareApiException('not_found', `Not found: ${target}`)
-        }
+        const { absolutePath, entry, stats } = await resolveShareEntry(context.root, url.searchParams.get('path') ?? '')
         if (!stats.isFile()) {
           throw new ShareApiException('not_a_file', 'Only files can be downloaded')
         }
         await streamFile({
           request,
           response,
-          absolutePath: absolute,
-          name: lastSegment(target),
-          mimeType: (await describePath({ root: context.root, showHidden: context.showHidden, path: target })).entry.mimeType,
-          size: stats.size,
+          absolutePath,
+          name: entry.name,
+          mimeType: entry.mimeType,
+          stats,
           disposition: pathname.endsWith('/raw')
             ? 'inline'
             : 'attachment',

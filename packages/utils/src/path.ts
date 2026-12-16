@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { basename, dirname, resolve, sep } from 'node:path'
+import { basename, isAbsolute, posix, relative as relativePath, resolve, sep } from 'node:path'
 
 /**
  * A path that cannot be mapped inside the share root.
@@ -58,6 +58,13 @@ export function isHiddenName(name: string): boolean {
   return name.startsWith('.')
 }
 
+function assertWithinRoot(root: string, target: string): void {
+  const relative = relativePath(root, target)
+  if (relative === '..' || relative.startsWith(`..${sep}`) || isAbsolute(relative)) {
+    throw new SharePathError('Path escapes the share root')
+  }
+}
+
 /**
  * Resolve a relative path against the share root using lexical rules only.
  *
@@ -71,41 +78,40 @@ export function resolveWithinRoot(root: string, relative: string): string {
     ? resolve(absoluteRoot, ...normalized.split('/'))
     : absoluteRoot
 
-  if (target !== absoluteRoot && !target.startsWith(`${absoluteRoot}${sep}`)) {
-    throw new SharePathError('Path escapes the share root')
-  }
-
+  assertWithinRoot(absoluteRoot, target)
   return target
 }
 
 /**
- * Resolve a relative path and make sure the real file stays inside the root.
- *
- * Symlinks are resolved before the containment check, so a link pointing
- * outside the share root is rejected instead of leaking the file system.
+ * Resolve real paths against the same canonical root for an entire operation.
  */
-export async function resolveRealPathWithinRoot(root: string, relative: string): Promise<string> {
-  const lexical = resolveWithinRoot(root, relative)
+export async function createRealPathResolver(root: string): Promise<(relative: string) => Promise<string>> {
   const realRoot = await realpath(resolve(root))
 
-  let realTarget: string
-  try {
-    realTarget = await realpath(lexical)
-  }
-  catch {
-    // The target may not exist yet, for example for a new upload. Validate the
-    // parent directory instead and keep the requested file name.
-    const realParent = await realpath(dirname(lexical))
-    const candidate = resolve(realParent, basename(lexical))
-    if (candidate !== realParent && !candidate.startsWith(`${realParent}${sep}`)) {
-      throw new SharePathError('Path escapes the share root')
+  return async (relative: string) => {
+    const lexical = resolveWithinRoot(realRoot, relative)
+    if (lexical === realRoot) {
+      return realRoot
     }
-    return candidate
-  }
 
-  if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${sep}`)) {
-    throw new SharePathError('Path escapes the share root')
+    const target = await realpath(lexical)
+    assertWithinRoot(realRoot, target)
+    return target
   }
+}
 
-  return realTarget
+/** Resolve a relative path and make sure it stays inside the canonical root. */
+export async function resolveRealPathWithinRoot(root: string, relative: string): Promise<string> {
+  const path = normalizeRelativePath(relative)
+  const resolvePath = await createRealPathResolver(root)
+  try {
+    return await resolvePath(path)
+  }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error
+    }
+    const parent = await resolvePath(posix.dirname(path))
+    return resolveWithinRoot(parent, basename(path))
+  }
 }

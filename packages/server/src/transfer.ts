@@ -1,22 +1,23 @@
 import type { ShareUploadResult } from '@flash-share/types'
 import type { ZipEntryInput } from '@flash-share/utils/node'
 import type { Buffer } from 'node:buffer'
+import type { Stats } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { FileSystemOptions } from './files'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { copyFile, readdir, rename, rm, stat } from 'node:fs/promises'
+import { copyFile, rename, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import {
   createZipStream,
-  isHiddenName,
   joinRelative,
   resolveRealPathWithinRoot,
 } from '@flash-share/utils/node'
 import busboy from 'busboy'
 import { ShareApiException, toShareApiError } from './errors'
+import { walkShareEntries } from './files'
 
 function encodeFileName(name: string): string {
   const fallback = name.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_')
@@ -95,14 +96,10 @@ export async function streamFile(options: {
   absolutePath: string
   name: string
   mimeType: string
-  size: number
+  stats: Stats
   disposition: 'inline' | 'attachment'
 }): Promise<void> {
-  const { request, response, absolutePath, name, mimeType } = options
-  const stats = await stat(absolutePath).catch(() => undefined)
-  if (!stats) {
-    throw new ShareApiException('not_found', 'The requested file no longer exists')
-  }
+  const { request, response, absolutePath, name, mimeType, stats } = options
 
   const total = stats.size
   const modified = stats.mtime.toUTCString()
@@ -154,80 +151,27 @@ export async function streamFile(options: {
 export async function collectArchiveEntries(
   options: FileSystemOptions & { path: string },
 ): Promise<ZipEntryInput[]> {
-  const absolute = await resolveRealPathWithinRoot(options.root, options.path)
-  const stats = await stat(absolute).catch(() => undefined)
-  if (!stats) {
-    throw new ShareApiException('not_found', `Not found: ${options.path}`)
-  }
-
-  const baseName = basename(absolute)
   const entries: ZipEntryInput[] = []
+  let rootEntry: { name: string, path: string } | undefined
 
-  if (stats.isFile()) {
+  for await (const { absolutePath, entry, stats } of walkShareEntries(options)) {
+    rootEntry ??= entry
+    const relativePath = entry.path.slice(rootEntry.path
+      ? rootEntry.path.length + 1
+      : 0)
+    const name = rootEntry.name || 'share'
     entries.push({
-      name: baseName,
-      source: absolute,
-      size: stats.size,
+      name: relativePath
+        ? `${name}/${relativePath}`
+        : name,
+      source: absolutePath,
+      size: entry.size,
+      directory: stats.isDirectory(),
       mtime: stats.mtime,
     })
-    return entries
   }
 
-  const directories: ZipEntryInput[] = []
-  const queue: { relative: string, absolute: string }[] = [
-    { relative: '', absolute },
-  ]
-
-  while (queue.length > 0) {
-    const current = queue.shift()
-    if (!current) {
-      break
-    }
-
-    const dirents = await readdir(current.absolute, { withFileTypes: true }).catch(() => [])
-    for (const dirent of dirents) {
-      if (!options.showHidden && isHiddenName(dirent.name)) {
-        continue
-      }
-      const relativePath = joinRelative(current.relative, dirent.name)
-      const absolutePath = join(current.absolute, dirent.name)
-      const childStats = await stat(absolutePath).catch(() => undefined)
-      if (!childStats) {
-        continue
-      }
-
-      if (childStats.isDirectory()) {
-        directories.push({
-          name: `${baseName}/${relativePath}`,
-          source: absolutePath,
-          size: 0,
-          directory: true,
-          mtime: childStats.mtime,
-        })
-        queue.push({ relative: relativePath, absolute: absolutePath })
-        continue
-      }
-
-      entries.push({
-        name: `${baseName}/${relativePath}`,
-        source: absolutePath,
-        size: childStats.size,
-        mtime: childStats.mtime,
-      })
-    }
-  }
-
-  return [
-    {
-      name: `${baseName}/`,
-      source: absolute,
-      size: 0,
-      directory: true,
-      mtime: stats.mtime,
-    },
-    ...directories,
-    ...entries,
-  ]
+  return entries
 }
 
 /** Stream a ZIP archive of a directory or a single file. */

@@ -1,11 +1,12 @@
-import type { ShareDirectoryListing, ShareSessionInfo } from '@flash-share/types'
+import type { ShareContentPayload, ShareDirectoryListing, ShareFileInfo, ShareSessionInfo } from '@flash-share/types'
 import type { ShareServer } from '../src/index'
 import { Buffer } from 'node:buffer'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startShareServer } from '../src/index'
+import { collectArchiveEntries } from '../src/transfer'
 
 describe('share server API', () => {
   let server: ShareServer
@@ -116,6 +117,73 @@ describe('share server API', () => {
   it('answers the health check', async () => {
     const response = await fetch(`${base}/healthz`)
     expect(response.status).toBe(200)
+  })
+})
+
+describe('share traversal', () => {
+  it('includes internal directory aliases without following cycles', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'flash-share-archive-'))
+    try {
+      const docs = join(root, 'docs')
+      await mkdir(docs)
+      await writeFile(join(docs, 'notes.txt'), 'notes')
+      await symlink(docs, join(root, 'alias'), 'junction')
+      await symlink(root, join(docs, 'parent'), 'junction')
+
+      const entries = await collectArchiveEntries({ root, path: '', showHidden: false })
+      expect(entries.map(entry => entry.name.split('/').slice(1).join('/')).sort())
+        .toEqual([
+          '',
+          'alias',
+          'alias/notes.txt',
+          'docs',
+          'docs/notes.txt',
+        ])
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('uses the real name and size when serving a single file', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'flash-share-file-'))
+    const root = join(directory, 'example.md')
+    const text = '# Example'
+    await writeFile(root, text)
+    const server = await startShareServer({ root })
+
+    try {
+      const base = server.localUrl
+      const session = await fetch(`${base}/api/v1/session`).then(response => response.json()) as ShareSessionInfo
+      expect(session.singleFile).toBe(true)
+      expect(session.totals).toEqual({
+        files: 1,
+        directories: 0,
+        size: text.length,
+        truncated: false,
+      })
+
+      const file = await fetch(`${base}/api/v1/file`).then(response => response.json()) as ShareFileInfo
+      expect(file.entry).toMatchObject({
+        name: 'example.md',
+        path: '',
+        mimeType: 'text/markdown',
+        previewKind: 'markdown',
+      })
+
+      const preview = await fetch(`${base}/api/v1/content`).then(response => response.json()) as ShareContentPayload
+      expect(preview.entry).toEqual(file.entry)
+      expect(preview.content).toBe(text)
+
+      const download = await fetch(`${base}/api/v1/download`)
+      expect(download.headers.get('content-disposition')).toContain('example.md')
+      expect(download.headers.get('content-type')).toBe('text/markdown')
+      expect(await download.text()).toBe(text)
+    }
+    finally {
+      await server.close()
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 })
 
