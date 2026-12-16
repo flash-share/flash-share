@@ -79,23 +79,15 @@ export function setActiveToken(token: string | undefined): void {
   writeStorage(token)
 }
 
-function authHeaders(): Record<string, string> {
-  return activeToken
-    ? { 'x-flash-share-token': activeToken }
-    : {}
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      ...authHeaders(),
-      ...(init.headers ?? {}),
-    },
-  })
+async function request<T>(path: string, init: RequestInit = {}, errorLabel = 'Request failed'): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (activeToken && !headers.has('x-flash-share-token')) {
+    headers.set('x-flash-share-token', activeToken)
+  }
+  const response = await fetch(path, { ...init, headers })
 
   if (!response.ok) {
-    let message = `Request failed with HTTP ${response.status}`
+    let message = `${errorLabel} with HTTP ${response.status}`
     let code = 'internal'
     try {
       const payload = await response.json() as { error?: string, code?: string }
@@ -144,8 +136,8 @@ export const shareApi = {
   search: (query: string, signal?: AbortSignal): Promise<ShareSearchResult> =>
     request<ShareSearchResult>(`/api/v1/search?q=${encodeURIComponent(query)}`, { signal }),
 
-  content: (path: string): Promise<ShareContentPayload> =>
-    request<ShareContentPayload>(`/api/v1/content?path=${encodeURIComponent(path)}`),
+  content: (path: string, signal?: AbortSignal): Promise<ShareContentPayload> =>
+    request<ShareContentPayload>(`/api/v1/content?path=${encodeURIComponent(path)}`, { signal }),
 
   downloadUrl: (path: string): string =>
     `/api/v1/download?path=${encodeURIComponent(path)}`,
@@ -162,31 +154,11 @@ export const shareApi = {
       form.append('files', file, file.name)
     }
 
-    const response = await fetch(`/api/v1/upload?path=${encodeURIComponent(path)}`, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: form,
-    })
-
-    if (!response.ok) {
-      let message = `Upload failed with HTTP ${response.status}`
-      let code = 'internal'
-      try {
-        const payload = await response.json() as { error?: string, code?: string }
-        if (payload.error) {
-          message = payload.error
-        }
-        if (payload.code) {
-          code = payload.code
-        }
-      }
-      catch {
-        // Keep the generic message when the body is not JSON.
-      }
-      throw new ShareApiError(message, code, response.status)
-    }
-
-    const payload = await response.json() as { uploaded: ShareUploadResult[] }
+    const payload = await request<{ uploaded: ShareUploadResult[] }>(
+      `/api/v1/upload?path=${encodeURIComponent(path)}`,
+      { method: 'POST', body: form },
+      'Upload failed',
+    )
     return payload.uploaded
   },
 }

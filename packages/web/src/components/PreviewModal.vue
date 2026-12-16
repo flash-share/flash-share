@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import type { ShareEntry, ShareContentPayload } from '@flash-share/types'
+import type { ShareEntry } from '@flash-share/types'
 import { formatBytes, formatDateTime } from '@flash-share/utils'
 import { computed, ref, watch } from 'vue'
 import { shareApi, withToken } from '../lib/api'
-import { highlightCode } from '../lib/highlight'
-import { renderMarkdown } from '../lib/markdown'
 import IconGlyph from './IconGlyph.vue'
 
 const props = defineProps<{
@@ -15,24 +13,11 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const content = ref<ShareContentPayload | null>(null)
+const preview = ref<{ html: string, truncated: boolean } | null>(null)
 const loading = ref(false)
 const error = ref('')
 
 const kind = computed(() => props.entry.previewKind)
-
-const rendered = computed(() => {
-  if (!content.value) {
-    return ''
-  }
-  if (kind.value === 'markdown') {
-    return renderMarkdown(content.value.content)
-  }
-  if (kind.value === 'code' || kind.value === 'text') {
-    return highlightCode(content.value.content, props.entry.extension)
-  }
-  return ''
-})
 
 const downloadHref = computed(() => withToken(shareApi.downloadUrl(props.entry.path)))
 const rawHref = computed(() => withToken(shareApi.rawUrl(props.entry.path)))
@@ -62,24 +47,44 @@ const TONE_BY_KIND: Record<string, string> = {
 }
 
 watch(
-  () => props.entry.path,
-  async () => {
-    content.value = null
+  () => props.entry,
+  async (entry, _previous, onCleanup) => {
+    preview.value = null
     error.value = ''
 
-    if (kind.value !== 'code' && kind.value !== 'text' && kind.value !== 'markdown') {
+    const kind = entry.previewKind
+    if (kind !== 'code' && kind !== 'text' && kind !== 'markdown') {
+      loading.value = false
       return
     }
 
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
     loading.value = true
     try {
-      content.value = await shareApi.content(props.entry.path)
+      const renderer = kind === 'markdown'
+        ? import('../lib/markdown').then(module => module.renderMarkdown)
+        : import('../lib/highlight').then(module => module.highlightCode)
+      const [payload, render] = await Promise.all([
+        shareApi.content(entry.path, controller.signal),
+        renderer,
+      ])
+      if (!controller.signal.aborted) {
+        preview.value = {
+          html: render(payload.content, entry.extension),
+          truncated: payload.truncated,
+        }
+      }
     }
     catch (cause) {
-      error.value = cause instanceof Error ? cause.message : String(cause)
+      if (!controller.signal.aborted) {
+        error.value = cause instanceof Error ? cause.message : String(cause)
+      }
     }
     finally {
-      loading.value = false
+      if (!controller.signal.aborted) {
+        loading.value = false
+      }
     }
   },
   { immediate: true },
@@ -134,13 +139,13 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
 
         <div v-else-if="kind === 'markdown'" class="preview-stage" style="align-items: start">
-          <article v-if="content" class="preview-markdown" v-html="rendered" />
+          <article v-if="preview" class="preview-markdown" v-html="preview.html" />
           <p v-else-if="loading" class="empty-state">Loading preview…</p>
           <p v-else class="empty-state">{{ error || 'This file cannot be previewed.' }}</p>
         </div>
 
         <div v-else-if="kind === 'code' || kind === 'text'" class="preview-stage" style="align-items: stretch; padding: 0">
-          <pre v-if="content" class="preview-code"><code v-html="rendered" /></pre>
+          <pre v-if="preview" class="preview-code"><code v-html="preview.html" /></pre>
           <p v-else-if="loading" class="empty-state">Loading preview…</p>
           <p v-else class="empty-state">{{ error || 'This file cannot be previewed.' }}</p>
         </div>
@@ -160,7 +165,7 @@ function onKeydown(event: KeyboardEvent): void {
 
       <footer class="modal-footer">
         <code :title="entry.path">{{ entry.path }}</code>
-        <span v-if="content?.truncated">Preview truncated</span>
+        <span v-if="preview?.truncated">Preview truncated</span>
         <span v-else>{{ entry.mimeType }}</span>
       </footer>
     </div>

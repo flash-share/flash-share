@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import type { ShareDirectoryListing, ShareEntry, ShareSearchResult, ShareSessionInfo } from '@flash-share/types'
 import { formatBytes } from '@flash-share/utils'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FileCard from './components/FileCard.vue'
 import IconGlyph from './components/IconGlyph.vue'
-import PreviewModal from './components/PreviewModal.vue'
-import QrDialog from './components/QrDialog.vue'
 import TokenGate from './components/TokenGate.vue'
 import UploadPanel from './components/UploadPanel.vue'
 import { shareApi, setActiveToken, ShareApiError, tokenFromLocation, withToken } from './lib/api'
+
+const PreviewModal = defineAsyncComponent(() => import('./components/PreviewModal.vue'))
+const QrDialog = defineAsyncComponent(() => import('./components/QrDialog.vue'))
 
 const session = ref<ShareSessionInfo | null>(null)
 const listing = ref<ShareDirectoryListing | null>(null)
