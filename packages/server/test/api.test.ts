@@ -117,6 +117,17 @@ describe('share server API', () => {
     expect(buffer.readUInt32LE(0)).toBe(0x04034B50)
   })
 
+  it('puts selected directory contents at the root of the archive', async () => {
+    const response = await fetch(`${base}/api/v1/archive?path=docs`)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-disposition')).toContain('docs.zip')
+
+    const buffer = Buffer.from(await response.arrayBuffer())
+    expect(buffer.readUInt32LE(0)).toBe(0x04034B50)
+    const nameLength = buffer.readUInt16LE(26)
+    expect(buffer.toString('utf8', 30, 30 + nameLength)).toBe('notes.txt')
+  })
+
   it('serves the web client fallback', async () => {
     const response = await fetch(`${base}/`)
     expect(response.status).toBe(200)
@@ -140,9 +151,8 @@ describe('share traversal', () => {
       await symlink(root, join(docs, 'parent'), 'junction')
 
       const entries = await collectArchiveEntries({ root, path: '', showHidden: false })
-      expect(entries.map(entry => entry.name.split('/').slice(1).join('/')).sort())
+      expect(entries.map(entry => entry.name).sort())
         .toEqual([
-          '',
           'alias',
           'alias/notes.txt',
           'docs',

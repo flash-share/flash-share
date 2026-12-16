@@ -146,26 +146,33 @@ export async function streamFile(options: {
   await pipeStream(createReadStream(absolutePath), response)
 }
 
-/** Collect every file below a directory so it can be zipped. */
+/** Collect archive entries relative to the selected directory. */
 export async function collectArchiveEntries(
   options: FileSystemOptions & { path: string },
 ): Promise<ZipEntryInput[]> {
   const entries: ZipEntryInput[] = []
-  let rootEntry: { name: string, path: string } | undefined
+  let prefix: string | undefined
 
   for await (const { absolutePath, entry, stats } of walkShareEntries(options)) {
-    rootEntry ??= entry
-    const relativePath = entry.path.slice(rootEntry.path
-      ? rootEntry.path.length + 1
-      : 0)
-    const name = rootEntry.name || 'share'
+    const directory = stats.isDirectory()
+    let name = entry.name
+    if (prefix === undefined) {
+      prefix = entry.path
+        ? `${entry.path}/`
+        : ''
+      if (directory) {
+        continue
+      }
+    }
+    else {
+      name = entry.path.slice(prefix.length)
+    }
+
     entries.push({
-      name: relativePath
-        ? `${name}/${relativePath}`
-        : name,
+      name,
       source: absolutePath,
       size: entry.size,
-      directory: stats.isDirectory(),
+      directory,
       mtime: stats.mtime,
     })
   }
