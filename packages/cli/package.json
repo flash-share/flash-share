@@ -1,7 +1,7 @@
 {
   "name": "@flash-share/cli",
   "type": "module",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "author": {
     "name": "imba97",
     "email": "mail@imba97.cn"
