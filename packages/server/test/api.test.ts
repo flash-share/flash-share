@@ -1,7 +1,7 @@
 import type { ShareContentPayload, ShareDirectoryListing, ShareFileInfo, ShareSearchResult, ShareSessionInfo } from '@flash-share/types'
 import type { ShareServer } from '../src/index'
 import { Buffer } from 'node:buffer'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -262,9 +262,9 @@ describe('share server with a token', () => {
     expect(await response.text()).toBe('protected')
   })
 
-  it('uploads a file into the share', async () => {
+  it.each(['uploaded.txt', '反馈.txt', 'résumé 📎.txt'])('preserves the upload filename %s', async (name) => {
     const form = new FormData()
-    form.append('files', new Blob(['uploaded content']), 'uploaded.txt')
+    form.append('files', new Blob(['uploaded content']), name)
 
     const response = await fetch(`${base}/api/v1/upload?path=`, {
       method: 'POST',
@@ -273,16 +273,17 @@ describe('share server with a token', () => {
     })
     expect(response.status).toBe(200)
 
-    const payload = await response.json() as { uploaded: { name: string }[] }
-    expect(payload.uploaded[0]?.name).toBe('uploaded.txt')
-
-    const stats = await stat(join(root, 'uploaded.txt'))
-    expect(stats.size).toBeGreaterThan(0)
+    expect(await response.json()).toMatchObject({
+      uploaded: [
+        { name, path: name },
+      ],
+    })
+    expect(await readFile(join(root, name), 'utf8')).toBe('uploaded content')
   })
 
   it('refuses to overwrite an existing file', async () => {
     const form = new FormData()
-    form.append('files', new Blob(['other content']), 'uploaded.txt')
+    form.append('files', new Blob(['other content']), 'file.txt')
 
     const response = await fetch(`${base}/api/v1/upload?path=`, {
       method: 'POST',

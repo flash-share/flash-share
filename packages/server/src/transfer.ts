@@ -299,6 +299,8 @@ export async function handleUpload(options: {
   try {
     parser = busboy({
       headers: request.headers,
+      // Browsers send UTF-8 filenames in multipart headers without a charset.
+      defParamCharset: 'utf8',
       limits: { files: 64, fileSize: maxBytes + 1 },
     })
   }

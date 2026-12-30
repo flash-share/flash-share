@@ -4,8 +4,8 @@ import { loadFlashShareConfig, resolveFlashShareOptions } from '@flash-share/con
 import { startShareRuntime } from '@flash-share/core'
 import { cac } from 'cac'
 import QRCode from 'qrcode'
+import pkg from '../package.json' with { type: 'json' }
 import { createRuntimeConsole } from './runtime-console'
-import { FLASH_SHARE_CLI_VERSION } from './version'
 
 interface ShareCommandOptions {
   envFile?: string
@@ -83,7 +83,7 @@ export async function runCli(argv: string[] = process.argv): Promise<void> {
   }
 
   cli.help()
-  cli.version(FLASH_SHARE_CLI_VERSION)
+  cli.version(pkg.version)
   cli.parse(argv)
   await actionPromise
 }
